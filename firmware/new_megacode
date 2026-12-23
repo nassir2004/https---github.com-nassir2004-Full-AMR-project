@@ -1,0 +1,431 @@
+// Arduino Mega - AMR base firmware: wheel-speed PI control + encoders + IMU + ultrasonic.
+//
+// Pi -> Mega (one command per line, end with \n):
+//   V,vl,vr     target wheel speeds in m/s (this is what serial_bridge sends)
+//   S           stop
+//   K,kp,ki     change the PI gains while running (for tuning)
+//   B,1 / B,0   bench mode: watchdog 5 s instead of 0.4 s (so you can type commands by hand)
+//   G,1 / G,0   plotter stream (for the Arduino Serial Plotter; pauses the T telemetry)
+//   M,pl,pr     open loop: raw PWM -255..255 (to find MIN_PWM and the top speed)
+// Mega -> Pi:
+//   T,dt,ticks_l,ticks_r,ax,ay,az,gx,gy,gz,range      (20 Hz, unchanged format)
+ 
+#include <Wire.h>
+#include <math.h>
+ 
+struct Wheel {
+  uint8_t pwm_pin, in1_pin, in2_pin;
+  volatile long *ticks;
+  long prev_ticks;
+  float target;     // commanded speed (m/s)
+  float ramped;     // target after the acceleration limit
+  float meas;       // filtered measured speed (m/s)
+  float integral;   // integral of the error
+  int raw_pwm;      // used only in open-loop test mode
+  const float *ff_v;    // feed-forward table: speeds
+  const float *ff_pwm;  // feed-forward table: PWM values
+};
+
+// Right Motor (A)
+#define RIGHT_PWM 10
+#define RIGHT_IN1 8
+#define RIGHT_IN2 9
+#define RIGHT_ENC_A 3
+#define RIGHT_ENC_B 2
+ 
+// Left Motor (B)
+#define LEFT_PWM 5
+#define LEFT_IN1 6
+#define LEFT_IN2 7
+#define LEFT_ENC_A 19
+#define LEFT_ENC_B 18
+ 
+// Ultrasonic
+#define TRIG_PIN 13
+#define ECHO_PIN 12
+ 
+// MPU6050
+#define SDA_PIN 20
+#define SCL_PIN 21
+#define MPU_ADDR 0x68
+ 
+// ---------------- Robot (must match real_params.yaml) ----------------
+const float WHEEL_RADIUS = 0.0325f;    // m
+const float TICKS_PER_REV = 747.0f;    // ticks per WHEEL revolution (2x decoding)
+const float M_PER_TICK = 2.0f * 3.14159265f * WHEEL_RADIUS / TICKS_PER_REV;
+ 
+// ---------------- Speed control ----------------
+// Feed-forward tables measured with the M command (robot on the stand): speed (m/s) -> PWM.
+// The first row is the PWM where the wheel just starts to turn.
+const int MAX_PWM = 255;
+const int FF_N = 7;
+const float FF_V_L[FF_N]   = {0.000f, 0.143f, 0.293f, 0.415f, 0.491f, 0.645f, 0.692f};
+const float FF_PWM_L[FF_N] = {46, 40, 60, 80, 100, 200, 255};
+const float FF_V_R[FF_N]   = {0.000f, 0.142f, 0.305f, 0.440f, 0.492f, 0.670f, 0.715f};
+const float FF_PWM_R[FF_N] = {52, 40, 60, 80, 100, 200, 255};
+
+// Piecewise-linear lookup: wanted speed -> feed-forward PWM.
+float ffPwm(const float *vt, const float *pt, float v) {
+  float out = pt[FF_N - 1];
+  if (v <= vt[0]) {
+    out = pt[0];
+  } else {
+    for (int i = 1; i < FF_N; i++) {
+      if (v <= vt[i]) {
+        float f = (v - vt[i - 1]) / (vt[i] - vt[i - 1]);
+        out = pt[i - 1] + f * (pt[i] - pt[i - 1]);
+        break;
+      }
+    }
+  }
+  return (out < pt[0]) ? pt[0] : out;   // never below the PWM needed to start moving
+}
+float kp = 100.0f;                     // PWM per (m/s) of error
+float ki = 250.0f;                     // PWM per (m/s * s) of error
+const float INTEGRAL_PWM_LIMIT = 100.0f;  // max PWM the integral term may contribute
+const float MAX_ACCEL = 1.5f;          // m/s^2 ramp on the target speed
+const float MEAS_ALPHA = 0.35f;        // speed filter (1 = no filter)
+const float STOP_DEADBAND = 0.015f;    // m/s
+const unsigned long CTRL_PERIOD_MS = 20;   // 50 Hz
+ 
+// ---------------- Timing ----------------
+unsigned long CMD_TIMEOUT_MS = 400;
+const unsigned long BENCH_TIMEOUT_MS = 5000;
+const unsigned long TELEM_PERIOD_MS = 50;  // 20 Hz
+const unsigned long ULTRA_PERIOD_MS = 60;
+const unsigned long PLOT_PERIOD_MS = 40;
+ 
+
+ 
+volatile long enc_right_ticks = 0;
+volatile long enc_left_ticks = 0;
+Wheel wl = {LEFT_PWM, LEFT_IN1, LEFT_IN2, &enc_left_ticks, 0, 0, 0, 0, 0, 0, FF_V_L, FF_PWM_L};
+Wheel wr = {RIGHT_PWM, RIGHT_IN1, RIGHT_IN2, &enc_right_ticks, 0, 0, 0, 0, 0, 0, FF_V_R, FF_PWM_R};
+bool open_loop = false;
+bool plot_mode = false;
+unsigned long last_cmd_ms = 0;
+unsigned long last_ctrl_us = 0;
+unsigned long last_telem_ms = 0;
+unsigned long last_ultra_ms = 0;
+unsigned long last_plot_ms = 0;
+float latest_range_m = -1.0f;
+String rx_line = "";
+ 
+float gyro_bias_x = 0.0f, gyro_bias_y = 0.0f, gyro_bias_z = 0.0f;
+bool mpu_ok = false;
+ 
+// Quadrature ISRs (flip sign if a wheel's encoder counts backward on forward motion)
+void isrRightA() {
+  bool a = digitalRead(RIGHT_ENC_A);
+  bool b = digitalRead(RIGHT_ENC_B);
+  enc_right_ticks += (a == b) ? 1 : -1;
+}
+ 
+void isrLeftA() {
+  bool a = digitalRead(LEFT_ENC_A);
+  bool b = digitalRead(LEFT_ENC_B);
+  enc_left_ticks += (a == b) ? -1 : 1;
+}
+ 
+// ---------------- Motor output ----------------
+void driveMotor(const Wheel &w, int signed_pwm) {
+  int pwm = constrain(abs(signed_pwm), 0, 255);
+  if (pwm == 0) {
+    analogWrite(w.pwm_pin, 0);
+    digitalWrite(w.in1_pin, LOW);
+    digitalWrite(w.in2_pin, LOW);
+    return;
+  }
+  bool forward = (signed_pwm > 0);
+  digitalWrite(w.in1_pin, forward ? HIGH : LOW);
+  digitalWrite(w.in2_pin, forward ? LOW : HIGH);
+  analogWrite(w.pwm_pin, pwm);
+}
+ 
+void stopWheel(Wheel &w) {
+  w.target = 0.0f;
+  w.ramped = 0.0f;
+  w.integral = 0.0f;
+  w.raw_pwm = 0;
+  driveMotor(w, 0);
+}
+ 
+// One control step for one wheel (called every CTRL_PERIOD_MS).
+void controlWheel(Wheel &w, float dt) {
+  long t;
+  noInterrupts();
+  t = *w.ticks;
+  interrupts();
+  float measured = (t - w.prev_ticks) * M_PER_TICK / dt;
+  w.prev_ticks = t;
+  w.meas += MEAS_ALPHA * (measured - w.meas);
+ 
+  if (open_loop) {
+    driveMotor(w, w.raw_pwm);
+    return;
+  }
+ 
+  // limit how fast the target may change
+  float step = MAX_ACCEL * dt;
+  w.ramped += constrain(w.target - w.ramped, -step, step);
+ 
+  if (fabs(w.ramped) < STOP_DEADBAND && fabs(w.target) < STOP_DEADBAND) {
+    w.integral = 0.0f;
+    w.ramped = 0.0f;
+    driveMotor(w, 0);
+    return;
+  }
+ 
+  float sgn = (w.ramped >= 0.0f) ? 1.0f : -1.0f;
+  float e = w.ramped - w.meas;
+ 
+  float i_max = (ki > 0.0f) ? (INTEGRAL_PWM_LIMIT / ki) : 0.0f;
+  w.integral = constrain(w.integral + e * dt, -i_max, i_max);
+ 
+  float ff = ffPwm(w.ff_v, w.ff_pwm, fabs(w.ramped));
+  float u = sgn * ff + kp * e + ki * w.integral;
+  if (u * sgn < 0.0f) u = 0.0f;        // never push against the commanded direction
+  int pwm = (int)lroundf(fabs(u));
+  pwm = constrain(pwm, 0, MAX_PWM);
+  driveMotor(w, sgn > 0 ? pwm : -pwm);
+}
+ 
+// ---------------- MPU6050 ----------------
+bool readMPU6050Raw(int16_t &ax, int16_t &ay, int16_t &az,
+                    int16_t &gx, int16_t &gy, int16_t &gz) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x3B);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(MPU_ADDR, 14, true) != 14) return false;
+  ax = (Wire.read() << 8) | Wire.read();
+  ay = (Wire.read() << 8) | Wire.read();
+  az = (Wire.read() << 8) | Wire.read();
+  Wire.read(); Wire.read();  // temperature
+  gx = (Wire.read() << 8) | Wire.read();
+  gy = (Wire.read() << 8) | Wire.read();
+  gz = (Wire.read() << 8) | Wire.read();
+  return true;
+}
+ 
+void initMPU6050() {
+  Wire.begin();
+  Wire.setClock(400000);
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x6B);  // PWR_MGMT_1
+  Wire.write(0x00);  // wake up
+  if (Wire.endTransmission() != 0) {
+    mpu_ok = false;
+    return;
+  }
+  mpu_ok = true;
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x1A);  // CONFIG: digital low-pass filter (~44 Hz) to reduce gyro noise
+  Wire.write(0x03);
+  Wire.endTransmission();
+  // Calibration while the robot is stationary
+  const int samples = 200;
+  long sum_gx = 0, sum_gy = 0, sum_gz = 0;
+  int valid = 0;
+  for (int i = 0; i < samples; i++) {
+    int16_t ax, ay, az, gx, gy, gz;
+    if (readMPU6050Raw(ax, ay, az, gx, gy, gz)) {
+      sum_gx += gx;
+      sum_gy += gy;
+      sum_gz += gz;
+      valid++;
+    }
+    delay(5);
+  }
+  if (valid > 0) {
+    const float deg_to_rad = 3.14159265f / 180.0f;
+    const float gyro_scale = (1.0f / 131.0f) * deg_to_rad;  // +/-250 deg/s
+    gyro_bias_x = (sum_gx / (float)valid) * gyro_scale;
+    gyro_bias_y = (sum_gy / (float)valid) * gyro_scale;
+    gyro_bias_z = (sum_gz / (float)valid) * gyro_scale;
+  }
+}
+ 
+// ---------------- Ultrasonic ----------------
+float readUltrasonicMeters() {
+  digitalWrite(TRIG_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG_PIN, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG_PIN, LOW);
+  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 15000UL);  // ~2.5 m max, blocks <= 15 ms
+  if (duration == 0) return -1.0f;
+  return (duration * 0.000343f) * 0.5f;
+}
+ 
+// ---------------- Serial commands ----------------
+// Splits "X,a,b" into numbers; returns how many numbers were found.
+int parseNumbers(const String &s, float *out, int max_n) {
+  int n = 0;
+  int pos = s.indexOf(',');
+  while (pos >= 0 && n < max_n) {
+    int next = s.indexOf(',', pos + 1);
+    String part = (next >= 0) ? s.substring(pos + 1, next) : s.substring(pos + 1);
+    out[n++] = part.toFloat();
+    pos = next;
+  }
+  return n;
+}
+ 
+void handleLine(const String &line) {
+  String s = line;
+  s.trim();
+  if (s.length() == 0) return;
+ 
+  if (s == "S") {
+    open_loop = false;
+    stopWheel(wl);
+    stopWheel(wr);
+    last_cmd_ms = millis();
+    return;
+  }
+ 
+  float v[2];
+  char cmd = s.charAt(0);
+  if (s.charAt(1) != ',') return;
+  int n = parseNumbers(s, v, 2);
+ 
+  if (cmd == 'V' && n == 2) {
+    if (open_loop) {
+      open_loop = false;
+      stopWheel(wl);
+      stopWheel(wr);
+    }
+    wl.target = v[0];
+    wr.target = v[1];
+    last_cmd_ms = millis();
+  } else if (cmd == 'M' && n == 2) {
+    open_loop = true;
+    wl.raw_pwm = constrain((int)v[0], -255, 255);
+    wr.raw_pwm = constrain((int)v[1], -255, 255);
+    last_cmd_ms = millis();
+  } else if (cmd == 'K' && n == 2) {
+    kp = v[0];
+    ki = v[1];
+    wl.integral = 0.0f;
+    wr.integral = 0.0f;
+  } else if (cmd == 'B' && n >= 1) {
+    CMD_TIMEOUT_MS = (v[0] > 0.5f) ? BENCH_TIMEOUT_MS : 400;
+  } else if (cmd == 'G' && n >= 1) {
+    plot_mode = (v[0] > 0.5f);
+  }
+}
+ 
+void setup() {
+  Serial.begin(115200);
+ 
+  pinMode(RIGHT_PWM, OUTPUT);
+  pinMode(RIGHT_IN1, OUTPUT);
+  pinMode(RIGHT_IN2, OUTPUT);
+  pinMode(LEFT_PWM, OUTPUT);
+  pinMode(LEFT_IN1, OUTPUT);
+  pinMode(LEFT_IN2, OUTPUT);
+ 
+  pinMode(RIGHT_ENC_A, INPUT_PULLUP);
+  pinMode(RIGHT_ENC_B, INPUT_PULLUP);
+  pinMode(LEFT_ENC_A, INPUT_PULLUP);
+  pinMode(LEFT_ENC_B, INPUT_PULLUP);
+ 
+  attachInterrupt(digitalPinToInterrupt(RIGHT_ENC_A), isrRightA, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(LEFT_ENC_A), isrLeftA, CHANGE);
+ 
+  pinMode(TRIG_PIN, OUTPUT);
+  pinMode(ECHO_PIN, INPUT);
+ 
+  initMPU6050();
+  last_telem_ms = millis();
+  last_cmd_ms = millis();
+  last_ctrl_us = micros();
+}
+ 
+void loop() {
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\n') {
+      handleLine(rx_line);
+      rx_line = "";
+    } else if (c != '\r') {
+      rx_line += c;
+      if (rx_line.length() > 120) rx_line = "";
+    }
+  }
+ 
+  unsigned long now = millis();
+ 
+  // watchdog: no command for a while -> stop immediately
+  if (now - last_cmd_ms > CMD_TIMEOUT_MS) {
+    open_loop = false;
+    stopWheel(wl);
+    stopWheel(wr);
+  }
+ 
+  // speed control at a fixed rate, dt measured from the real elapsed time
+  unsigned long now_us = micros();
+  if (now_us - last_ctrl_us >= CTRL_PERIOD_MS * 1000UL) {
+    float dt = (now_us - last_ctrl_us) * 1.0e-6f;
+    last_ctrl_us = now_us;
+    controlWheel(wl, dt);
+    controlWheel(wr, dt);
+  }
+ 
+  if (now - last_ultra_ms >= ULTRA_PERIOD_MS) {
+    last_ultra_ms = now;
+    latest_range_m = readUltrasonicMeters();
+  }
+ 
+  if (plot_mode) {
+    // Serial Plotter format; the T telemetry is paused in this mode
+    if (now - last_plot_ms >= PLOT_PERIOD_MS) {
+      last_plot_ms = now;
+      Serial.print("target_l:"); Serial.print(wl.ramped, 3);
+      Serial.print(",meas_l:"); Serial.print(wl.meas, 3);
+      Serial.print(",target_r:"); Serial.print(wr.ramped, 3);
+      Serial.print(",meas_r:"); Serial.println(wr.meas, 3);
+    }
+    return;
+  }
+ 
+  if (now - last_telem_ms >= TELEM_PERIOD_MS) {
+    float dt_s = (now - last_telem_ms) * 0.001f;
+    last_telem_ms = now;
+ 
+    long ticks_l, ticks_r;
+    noInterrupts();
+    ticks_l = enc_left_ticks;
+    ticks_r = enc_right_ticks;
+    interrupts();
+ 
+    float ax = 0.0f, ay = 0.0f, az = 9.81f;
+    float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+    if (mpu_ok) {
+      int16_t r_ax, r_ay, r_az, r_gx, r_gy, r_gz;
+      if (readMPU6050Raw(r_ax, r_ay, r_az, r_gx, r_gy, r_gz)) {
+        const float acc_scale = 9.80665f / 16384.0f;
+        const float deg_to_rad = 3.14159265f / 180.0f;
+        const float gyro_scale = (1.0f / 131.0f) * deg_to_rad;
+        ax = r_ax * acc_scale;
+        ay = r_ay * acc_scale;
+        az = r_az * acc_scale;
+        gx = r_gx * gyro_scale - gyro_bias_x;
+        gy = r_gy * gyro_scale - gyro_bias_y;
+        gz = r_gz * gyro_scale - gyro_bias_z;
+      }
+    }
+ 
+    Serial.print("T,");
+    Serial.print(dt_s, 4); Serial.print(",");
+    Serial.print(ticks_l); Serial.print(",");
+    Serial.print(ticks_r); Serial.print(",");
+    Serial.print(ax, 3); Serial.print(",");
+    Serial.print(ay, 3); Serial.print(",");
+    Serial.print(az, 3); Serial.print(",");
+    Serial.print(gx, 4); Serial.print(",");
+    Serial.print(gy, 4); Serial.print(",");
+    Serial.print(gz, 4); Serial.print(",");
+    Serial.println(latest_range_m, 3);
+  }
+}

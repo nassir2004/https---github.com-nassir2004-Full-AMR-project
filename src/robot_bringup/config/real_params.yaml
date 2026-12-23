@@ -1,0 +1,14 @@
+# Shared by serial_bridge and wheel_odometry. Measure these on the real robot!
+/**:
+  ros__parameters:
+    wheel_radius: 0.0325        # m
+    wheel_separation: 0.293      # m (منتصف العجلة الشمال لمنتصف العجلة اليمين)
+
+serial_bridge:
+  ros__parameters:
+    port: /dev/ttyACM0
+    baud: 115200
+    ticks_per_rev: 747.0        # measured per wheel revolution 660
+    cmd_timeout_sec: 0.3
+    gyro_z_sign: 1.0
+    gyro_variance: 1.0e-4

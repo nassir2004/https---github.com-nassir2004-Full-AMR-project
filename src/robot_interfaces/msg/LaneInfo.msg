@@ -1,0 +1,7 @@
+std_msgs/Header header
+float32 lateral_offset
+float32 heading_error
+float32 lane_width
+bool left_line_found
+bool right_line_found
+float32 confidence

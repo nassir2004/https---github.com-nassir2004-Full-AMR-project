@@ -1,0 +1,2 @@
+from setuptools import setup
+setup(name='robot_perception', version='1.0.0', packages=['robot_perception'], data_files=[('share/ament_index/resource_index/packages',['resource/robot_perception']),('share/robot_perception',['package.xml'])], install_requires=['setuptools'], entry_points={'console_scripts':['gstreamer_camera_node=robot_perception.gstreamer_camera_node:main','visual_follower=robot_perception.visual_follower:main','task2=robot_perception.task2:main','obstacle_detector=robot_perception.obstacle_detector:main']})

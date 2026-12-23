@@ -1,0 +1,28 @@
+# Parameters for the real robot (used by real_task.launch.py).
+# Everything marked TODO must be measured on the robot once the camera is mounted.
+
+lane_detector:
+  ros__parameters:
+    use_sim_time: false
+    threshold: 100            # black tape vs floor; tune live: ros2 param set /lane_detector threshold 80
+    publish_debug: true
+    rotate_180: false         # true if the camera is mounted upside down
+    camera_height: 0.11       # TODO m   lens height above the floor
+    camera_x: 0.18            # TODO m   lens distance ahead of the wheel axle line
+    camera_pitch: 0.35        # TODO rad looking down (0.35 rad = 20 deg)
+    camera_hfov: 1.0856       # rad: 62.2 deg = Raspberry Pi Camera v2 (IMX219). Change for another lens.
+
+task2_controller:
+  ros__parameters:
+    use_sim_time: false
+    max_speed: 0.25           # m/s (simulation used 2.0)
+    change_speed_factor: 0.8
+    recovery_speed_factor: 0.6
+    # Gains scaled with speed (0.25 / 2.0) so the path shape matches the simulation.
+    k_lateral: 0.4
+    k_heading: 0.3
+    max_angular: 0.5
+    recovery_max_angular: 0.2
+    curve_slowdown: 2.0
+    stop_distance: 0.20
+    k_gyro: 0.0               # IMU yaw-rate correction; try 0.5 after checking the gyro sign

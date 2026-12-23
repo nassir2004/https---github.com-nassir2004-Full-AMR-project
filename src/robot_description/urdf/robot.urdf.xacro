@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="meskelkhetam">
+
+  <!-- ==================== BASE & CHASSIS ==================== -->
+  <link name="base_link"/>
+
+  <joint name="base_to_chassis" type="fixed">
+    <parent link="base_link"/>
+    <child link="chassis_link"/>
+    <origin xyz="0.0 0.0 0.05" rpy="0.0 0.0 0.0"/>
+  </joint>
+
+  <link name="chassis_link">
+    <inertial>
+      <origin xyz="0.00613927219420929 -7.33587189298834E-05 0.00355944662877261" rpy="0 0 0"/>
+      <mass value="2.0013749750652"/>
+      <inertia
+        ixx="0.011276295961954" ixy="9.96864689917705E-06" ixz="-5.9188846273245E-05"
+        iyy="0.0129044802693677" iyz="-1.25176586063066E-06" izz="0.0238508512537364"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/chassis_link.STL"/>
+      </geometry>
+      <material name="chassis_grey">
+        <color rgba="0.501960784313725 0.501960784313725 0.501960784313725 1"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/chassis_link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- ==================== LEFT & RIGHT WHEELS ==================== -->
+  <link name="left_wheel_Link">
+    <inertial>
+      <origin xyz="-4.18451787331797E-07 -0.011760539165087 1.57055494498515E-07" rpy="0 0 0"/>
+      <mass value="0.0247110327095649"/>
+      <inertia
+        ixx="1.01442523529432E-05" ixy="9.72312429967644E-11" ixz="3.18591785438647E-10"
+        iyy="1.69706092007907E-05" iyz="1.55811163221648E-11" izz="1.01451592219172E-05"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/left_wheel_Link.STL"/>
+      </geometry>
+      <material name="wheel_grey">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/left_wheel_Link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="left_wheel_joint" type="continuous">
+    <origin xyz="-0.011531 0.16182 -0.022125" rpy="0 0 0"/>
+    <parent link="chassis_link"/>
+    <child link="left_wheel_Link"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0.1" friction="0.1"/>
+  </joint>
+
+  <gazebo reference="left_wheel_Link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+    <kp>1e6</kp>
+    <kd>100.0</kd>
+  </gazebo>
+
+  <link name="right_wheel_Link">
+    <inertial>
+      <origin xyz="3.28805405014343E-07 0.0117605391650861 3.02746253844077E-07" rpy="0 0 0"/>
+      <mass value="0.0247110327095665"/>
+      <inertia
+        ixx="1.01446021578752E-05" ixy="9.59631038370874E-11" ixz="-5.44393676795753E-10"
+        iyy="1.69706092007918E-05" iyz="2.20854813442394E-11" izz="1.01448094169864E-05"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/right_wheel_Link.STL"/>
+      </geometry>
+      <material name="wheel_grey">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/right_wheel_Link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="right_wheel_joint" type="continuous">
+    <origin xyz="-0.011531 -0.16183 -0.022125" rpy="0 0 0"/>
+    <parent link="chassis_link"/>
+    <child link="right_wheel_Link"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0.1" friction="0.1"/>
+  </joint>
+
+  <gazebo reference="right_wheel_Link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+    <kp>1e6</kp>
+    <kd>100.0</kd>
+  </gazebo>
+
+  <!-- ==================== CASTER WHEEL ==================== -->
+  <link name="caster_wheel_Link">
+    <inertial>
+      <origin xyz="0.0114220887145607 0.00408828229884128 0.0107691301847026" rpy="0 0 0"/>
+      <mass value="0.0647129037398645"/>
+      <inertia
+        ixx="3.22273387511782E-05" ixy="1.59813879284659E-20" ixz="-1.74557835023289E-21"
+        iyy="7.86606049499297E-06" iyz="-3.20212381688385E-21" izz="3.21948914522314E-05"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/caster_wheel_Link.STL"/>
+      </geometry>
+      <material name="caster_tint">
+        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/caster_wheel_Link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="caster_wheel_joint" type="fixed">
+    <origin xyz="0.117047200674547 -0.00408828229884195 -0.0399999999999999" rpy="0 0 0"/>
+    <parent link="chassis_link"/>
+    <child link="caster_wheel_Link"/>
+  </joint>
+
+  <gazebo reference="caster_wheel_Link">
+    <mu1>0.0</mu1>
+    <mu2>0.0</mu2>
+    <kp>1e6</kp>
+    <kd>100.0</kd>
+  </gazebo>
+
+  <!-- ==================== CAMERA MESH & SENSOR ==================== -->
+  <link name="camera_Link">
+    <inertial>
+      <origin xyz="-0.0175921990029559 0.00112498335104028 -0.0181982442272186" rpy="0 0 0"/>
+      <mass value="0.018116390408582"/>
+      <inertia
+        ixx="1.09070301751556E-05" ixy="1.26485228070257E-07" ixz="-4.61683684045198E-06"
+        iyy="1.28156223086583E-05" iyz="3.05949226473337E-07" izz="4.24066184979278E-06"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/camera_Link.STL"/>
+      </geometry>
+      <material name="camera_tint">
+        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/camera_Link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="camera_joint" type="fixed">
+    <origin xyz="0.14805 -0.0017493 0.082359" rpy="0 0 0"/>
+    <parent link="chassis_link"/>
+    <child link="camera_Link"/>
+  </joint>
+
+  <gazebo reference="camera_Link">
+    <sensor name="camera_sensor" type="camera">
+      <pose>0 0 0 0 0.35 0</pose>
+      <always_on>true</always_on>
+      <update_rate>30.0</update_rate>
+      <topic>/camera/image_raw</topic>
+      <camera>
+        <horizontal_fov>1.0472</horizontal_fov>
+        <image>
+          <width>240</width>
+          <height>240</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.05</near>
+          <far>20.0</far>
+        </clip>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.005</stddev>
+        </noise>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <!-- ==================== ULTRASONIC MESH + GPU_LIDAR ==================== -->
+  <link name="ultrasonic_Link">
+    <inertial>
+      <origin xyz="0.00337886763323003 2.75614617484266E-06 -0.000208030759693445" rpy="0 0 0"/>
+      <mass value="0.00369884813339658"/>
+      <inertia
+        ixx="2.74088412078806E-07" ixy="1.34492292245404E-13" ixz="-7.08558599106589E-11"
+        iyy="1.0078663483001E-07" iyz="1.12550428474996E-09" izz="2.19633262721185E-07"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/ultrasonic_Link.STL"/>
+      </geometry>
+      <material name="ultrasonic_grey">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1"/>
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://robot_description/meshes/ultrasonic_Link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="ultrasonic_joint" type="fixed">
+    <origin xyz="0.15397 -0.001551 0.049184" rpy="0 0 0"/>
+    <parent link="chassis_link"/>
+    <child link="ultrasonic_Link"/>
+  </joint>
+
+  <gazebo reference="ultrasonic_Link">
+    <sensor name="ultrasonic_lidar_sensor" type="gpu_lidar">
+      <always_on>true</always_on>
+      <update_rate>20.0</update_rate>
+      <topic>/ultrasonic/scan</topic>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>5</samples>
+            <resolution>1.0</resolution>
+            <min_angle>-0.122173</min_angle>
+            <max_angle>0.122173</max_angle>
+          </horizontal>
+          <vertical>
+            <samples>1</samples>
+            <resolution>1.0</resolution>
+            <min_angle>0.0</min_angle>
+            <max_angle>0.0</max_angle>
+          </vertical>
+        </scan>
+        <range>
+          <min>0.02</min>
+          <max>4.0</max>
+          <resolution>0.005</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.01</stddev>
+        </noise>
+      </ray>
+    </sensor>
+  </gazebo>
+
+  <!-- ==================== GAZEBO DIFF DRIVE & JOINT STATES ==================== -->
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <!-- Tire crowns lie 12.23 mm inboard of each joint origin. -->
+      <wheel_separation>0.29919</wheel_separation>
+      <wheel_radius>0.034</wheel_radius>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <topic>/cmd_vel</topic>
+      <odom_topic>/odom</odom_topic>
+      <tf_topic>/tf</tf_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_link</child_frame_id>
+    </plugin>
+
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>/joint_states</topic>
+      <joint_name>left_wheel_joint</joint_name>
+      <joint_name>right_wheel_joint</joint_name>
+    </plugin>
+  </gazebo>
+
+</robot>

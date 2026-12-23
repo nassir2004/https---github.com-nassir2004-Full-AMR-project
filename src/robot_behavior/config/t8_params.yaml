@@ -1,0 +1,28 @@
+obstacle_detector:
+  ros__parameters:
+    min_valid: 0.02
+    max_valid: 4.0
+    median_window: 5
+    trigger_distance: 1.15
+    debounce_count: 2
+    release_count: 2
+    sensor_x_offset: 0.1655
+    marker_size: 0.30
+    odom_frame: "odom"
+    odom_topic: "/odometry/filtered"
+
+mission_manager:
+  ros__parameters:
+    lane_width: 0.40
+    change_length: 0.85
+    trigger_distance: 1.15
+    finish_distance: 10.3
+    start_delay: 0.1
+    min_confidence: 0.5
+    rearm_distance: 0.4
+    max_extra_distance: 1.10
+    emergency_distance: 0.08
+    offset_reference: "current_lane"
+    rate_hz: 30.0
+    odom_topic: "/odometry/filtered"
+    require_lane: true
